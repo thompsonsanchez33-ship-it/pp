@@ -1,0 +1,390 @@
+{
+  "entities": {
+    "UserWallet": {
+      "title": "UserWallet",
+      "description": "Authenticated user's private wallet account, balance in cents, and display handle.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "balanceCents": {
+          "type": "integer",
+          "description": "Current wallet balance stored in integer minor units (cents)."
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["USD", "EUR", "GBP"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "handle", "balanceCents", "currency", "createdAt", "updatedAt"]
+    },
+    "PaymentMethod": {
+      "title": "PaymentMethod",
+      "description": "Tokenized linked bank account or payment card owned by a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["bank", "debit", "credit"]
+        },
+        "brand": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "institution": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "cardholderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "last4": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[0-9]{4}$"
+        },
+        "expiry": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 7
+        },
+        "billingZip": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "isPrimary": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "kind",
+        "brand",
+        "institution",
+        "cardholderName",
+        "last4",
+        "expiry",
+        "billingZip",
+        "isPrimary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Immutable financial ledger record for P2P transfers, deposits, withdrawals, and merchant payments.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["sent", "received", "deposit", "withdrawal"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["completed", "pending", "declined"]
+        },
+        "counterpartyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "counterpartyHandle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["friends_family", "goods_services", "bank_transfer", "request"]
+        },
+        "amountCents": {
+          "type": "integer",
+          "description": "Transfer amount in minor units (cents)."
+        },
+        "feeCents": {
+          "type": "integer",
+          "description": "Processing or buyer protection fee in cents."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "fundingSource": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "direction",
+        "status",
+        "counterpartyName",
+        "counterpartyHandle",
+        "category",
+        "amountCents",
+        "feeCents",
+        "note",
+        "fundingSource",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MoneyRequest": {
+      "title": "MoneyRequest",
+      "description": "Open or settled payment request between the wallet owner and a counterparty.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["incoming", "outgoing"]
+        },
+        "counterpartyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "counterpartyHandle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "amountCents": {
+          "type": "integer"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "paid", "declined", "cancelled"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "kind",
+        "counterpartyName",
+        "counterpartyHandle",
+        "amountCents",
+        "note",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicHandle": {
+      "title": "PublicHandle",
+      "description": "Exact-lookup routing record resolving a handle or normalized email key to a recipient UID without exposing PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "handle", "updatedAt"]
+    },
+    "PeerTransfer": {
+      "title": "PeerTransfer",
+      "description": "Cross-user P2P payment or payment request waiting to be claimed or settled by the recipient.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["payment", "request"]
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "senderHandle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "recipientUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "recipientHandle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "enum": ["friends_family", "goods_services", "request"]
+        },
+        "amountCents": {
+          "type": "integer"
+        },
+        "feeCents": {
+          "type": "integer"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "status": {
+          "type": "string",
+          "enum": ["unclaimed", "claimed", "declined", "cancelled"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "kind",
+        "senderUid",
+        "senderName",
+        "senderHandle",
+        "recipientUid",
+        "recipientName",
+        "recipientHandle",
+        "category",
+        "amountCents",
+        "feeCents",
+        "note",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWallet" },
+      "description": "Private user wallet profile and integer balance."
+    },
+    "/users/{userId}/paymentMethods/{methodId}": {
+      "schema": { "$ref": "#/entities/PaymentMethod" },
+      "description": "User's tokenized linked bank accounts and payment cards."
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "User's immutable payment and transfer activity ledger."
+    },
+    "/users/{userId}/moneyRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/MoneyRequest" },
+      "description": "User's incoming and outgoing payment requests."
+    },
+    "/publicHandles/{lookupKey}": {
+      "schema": { "$ref": "#/entities/PublicHandle" },
+      "description": "Exact-get handle/email routing table (list disabled)."
+    },
+    "/transfers/{transferId}": {
+      "schema": { "$ref": "#/entities/PeerTransfer" },
+      "description": "Cross-user peer transfers and requests scoped strictly to sender and recipient."
+    }
+  }
+}

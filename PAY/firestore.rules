@@ -1,0 +1,321 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserWallet(data, userId) {
+      return data.keys().hasAll([
+        'uid', 'displayName', 'email', 'handle', 'balanceCents', 'currency', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'displayName', 'email', 'handle', 'balanceCents', 'currency', 'createdAt', 'updatedAt'
+      ]) &&
+      data.uid == userId &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+      data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 60 &&
+      data.balanceCents is int && data.balanceCents >= 0 && data.balanceCents <= 1000000000 &&
+      data.currency in ['USD', 'EUR', 'GBP'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentMethod(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'kind', 'brand', 'institution', 'cardholderName', 'last4', 'expiry', 'billingZip', 'isPrimary', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'kind', 'brand', 'institution', 'cardholderName', 'last4', 'expiry', 'billingZip', 'isPrimary', 'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == userId &&
+      data.kind in ['bank', 'debit', 'credit'] &&
+      data.brand is string && data.brand.size() >= 2 && data.brand.size() <= 40 &&
+      data.institution is string && data.institution.size() >= 1 && data.institution.size() <= 80 &&
+      data.cardholderName is string && data.cardholderName.size() >= 1 && data.cardholderName.size() <= 100 &&
+      data.last4 is string && data.last4.size() == 4 && data.last4.matches('^[0-9]{4}$') &&
+      data.expiry is string && data.expiry.size() >= 2 && data.expiry.size() <= 7 &&
+      data.billingZip is string && data.billingZip.size() <= 16 &&
+      data.isPrimary is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'direction', 'status', 'counterpartyName', 'counterpartyHandle',
+        'category', 'amountCents', 'feeCents', 'note', 'fundingSource', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'direction', 'status', 'counterpartyName', 'counterpartyHandle',
+        'category', 'amountCents', 'feeCents', 'note', 'fundingSource', 'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == userId &&
+      data.direction in ['sent', 'received', 'deposit', 'withdrawal'] &&
+      data.status in ['completed', 'pending', 'declined'] &&
+      data.counterpartyName is string && data.counterpartyName.size() >= 1 && data.counterpartyName.size() <= 100 &&
+      data.counterpartyHandle is string && data.counterpartyHandle.size() >= 1 && data.counterpartyHandle.size() <= 120 &&
+      data.category in ['friends_family', 'goods_services', 'bank_transfer', 'request'] &&
+      data.amountCents is int && data.amountCents > 0 && data.amountCents <= 100000000 &&
+      data.feeCents is int && data.feeCents >= 0 && data.feeCents <= 10000000 &&
+      data.note is string && data.note.size() <= 240 &&
+      data.fundingSource is string && data.fundingSource.size() >= 1 && data.fundingSource.size() <= 80 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidMoneyRequest(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'kind', 'counterpartyName', 'counterpartyHandle',
+        'amountCents', 'note', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'kind', 'counterpartyName', 'counterpartyHandle',
+        'amountCents', 'note', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.ownerId == userId &&
+      data.kind in ['incoming', 'outgoing'] &&
+      data.counterpartyName is string && data.counterpartyName.size() >= 1 && data.counterpartyName.size() <= 100 &&
+      data.counterpartyHandle is string && data.counterpartyHandle.size() >= 1 && data.counterpartyHandle.size() <= 120 &&
+      data.amountCents is int && data.amountCents > 0 && data.amountCents <= 100000000 &&
+      data.note is string && data.note.size() <= 240 &&
+      data.status in ['open', 'paid', 'declined', 'cancelled'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPublicHandle(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'handle', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'handle', 'updatedAt']) &&
+        data.uid is string && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 60 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPeerTransfer(data) {
+      return data.keys().hasAll([
+        'kind', 'senderUid', 'senderName', 'senderHandle',
+        'recipientUid', 'recipientName', 'recipientHandle',
+        'category', 'amountCents', 'feeCents', 'note', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'kind', 'senderUid', 'senderName', 'senderHandle',
+        'recipientUid', 'recipientName', 'recipientHandle',
+        'category', 'amountCents', 'feeCents', 'note', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.kind in ['payment', 'request'] &&
+      data.senderUid is string && isValidId(data.senderUid) &&
+      data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
+      data.senderHandle is string && data.senderHandle.size() >= 2 && data.senderHandle.size() <= 60 &&
+      data.recipientUid is string && isValidId(data.recipientUid) &&
+      data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 100 &&
+      data.recipientHandle is string && data.recipientHandle.size() >= 1 && data.recipientHandle.size() <= 120 &&
+      data.category in ['friends_family', 'goods_services', 'request'] &&
+      data.amountCents is int && data.amountCents > 0 && data.amountCents <= 100000000 &&
+      data.feeCents is int && data.feeCents >= 0 && data.feeCents <= 10000000 &&
+      data.note is string && data.note.size() <= 240 &&
+      data.status in ['unclaimed', 'claimed', 'declined', 'cancelled'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // Startup connection check (read-only single doc probe)
+    match /test/connection {
+      allow get: if request.auth != null;
+      allow list, write: if false;
+    }
+
+    // Exact-Get Recipient Directory (List Forbidden to prevent scraping)
+    match /publicHandles/{lookupKey} {
+      allow get: if isSignedIn() && isValidId(lookupKey);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+        isValidId(lookupKey) &&
+        isValidPublicHandle(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(lookupKey) &&
+        isValidPublicHandle(incoming()) &&
+        existing().uid == request.auth.uid &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isSignedIn() && isValidId(lookupKey) && existing().uid == request.auth.uid;
+    }
+
+    // Cross-User Peer Transfers & Payment Requests
+    match /transfers/{transferId} {
+      allow get: if isSignedIn() && isValidId(transferId) &&
+        (existing().senderUid == request.auth.uid || existing().recipientUid == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+        (resource.data.senderUid == request.auth.uid || resource.data.recipientUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+        isValidId(transferId) &&
+        isValidPeerTransfer(incoming()) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().status == 'unclaimed' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(transferId) &&
+        isValidPeerTransfer(incoming()) &&
+        existing().status == 'unclaimed' &&
+        incoming().senderUid == existing().senderUid &&
+        incoming().recipientUid == existing().recipientUid &&
+        incoming().kind == existing().kind &&
+        incoming().amountCents == existing().amountCents &&
+        incoming().feeCents == existing().feeCents &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        (
+          (request.auth.uid == existing().recipientUid && incoming().status in ['claimed', 'declined']) ||
+          (request.auth.uid == existing().senderUid && incoming().status == 'cancelled')
+        );
+
+      allow delete: if false;
+    }
+
+    // Private User Wallet
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserWallet(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserWallet(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['balanceCents', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['balanceCents', 'currency', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'currency', 'updatedAt'])
+        );
+
+      allow delete: if false;
+
+      // Linked Payment Methods
+      match /paymentMethods/{methodId} {
+        allow get: if isValidId(userId) && isValidId(methodId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId) &&
+          isValidId(methodId) &&
+          isOwner(userId) &&
+          isValidPaymentMethod(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId) &&
+          isValidId(methodId) &&
+          isOwner(userId) &&
+          isValidPaymentMethod(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isPrimary', 'expiry', 'updatedAt']);
+
+        allow delete: if isValidId(userId) && isValidId(methodId) && isOwner(userId);
+      }
+
+      // Immutable Transaction Ledger
+      match /transactions/{txId} {
+        allow get: if isValidId(userId) && isValidId(txId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId) &&
+          isValidId(txId) &&
+          isOwner(userId) &&
+          isValidTransaction(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId) &&
+          isValidId(txId) &&
+          isOwner(userId) &&
+          isValidTransaction(incoming(), userId) &&
+          existing().status == 'pending' &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().direction == existing().direction &&
+          incoming().amountCents == existing().amountCents &&
+          incoming().feeCents == existing().feeCents &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      // Money Requests
+      match /moneyRequests/{reqId} {
+        allow get: if isValidId(userId) && isValidId(reqId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId) &&
+          isValidId(reqId) &&
+          isOwner(userId) &&
+          isValidMoneyRequest(incoming(), userId) &&
+          incoming().status == 'open' &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId) &&
+          isValidId(reqId) &&
+          isOwner(userId) &&
+          isValidMoneyRequest(incoming(), userId) &&
+          existing().status == 'open' &&
+          incoming().status in ['paid', 'declined', 'cancelled'] &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().kind == existing().kind &&
+          incoming().amountCents == existing().amountCents &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+        allow delete: if isValidId(userId) && isValidId(reqId) && isOwner(userId) && existing().status != 'paid';
+      }
+    }
+  }
+}

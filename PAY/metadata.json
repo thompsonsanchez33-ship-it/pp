@@ -1,0 +1,6 @@
+{
+  "name": "Cathedra",
+  "description": "An archival guide to the Roman Pontificate, encyclical library, major basilicas, conclave protocol, and daily prayer companion.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
