@@ -13,6 +13,7 @@ import { LogOut, MailCheck, Menu, ShieldCheck, X } from 'lucide-react';
 import {
   OperationType,
   auth,
+  completeGoogleRedirectSignIn,
   db,
   handleFirestoreError,
   resendVerificationEmail,
@@ -100,6 +101,10 @@ function PayFlowShell() {
     }
 
     testConnection();
+    completeGoogleRedirectSignIn().catch((err) => {
+      setAuthError(err instanceof Error ? err.message : 'Unable to complete Google sign-in.');
+    });
+
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
       setEmailVerified(Boolean(nextUser?.emailVerified));
@@ -477,12 +482,6 @@ function PayFlowShell() {
                   </p>
                 </div>
 
-                {authError && (
-                  <p role="alert" className="text-xs font-medium text-[#DC2626]">
-                    {authError}
-                  </p>
-                )}
-
                 <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
@@ -523,7 +522,7 @@ function PayFlowShell() {
               </div>
 
               <div className="lg:col-span-6">
-                <AuthPanel mode={authMode} onModeChange={setAuthMode} />
+                <AuthPanel mode={authMode} onModeChange={setAuthMode} externalError={authError} />
               </div>
             </div>
           </section>

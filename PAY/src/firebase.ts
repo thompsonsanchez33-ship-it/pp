@@ -4,10 +4,12 @@ import {
   User,
   createUserWithEmailAndPassword,
   getAuth,
+  getRedirectResult,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
 } from 'firebase/auth';
@@ -82,7 +84,27 @@ export async function testConnection(): Promise<void> {
 }
 
 export async function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+  try {
+    return await signInWithPopup(auth, googleProvider);
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? '';
+    const msg = err instanceof Error ? err.message : String(err);
+    const isPopupBlocked =
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment' ||
+      msg.includes('auth/popup-blocked');
+
+    const isTopLevel = typeof window !== 'undefined' && window.self === window.top;
+    if (isPopupBlocked && isTopLevel) {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw err;
+  }
+}
+
+export async function completeGoogleRedirectSignIn() {
+  return getRedirectResult(auth);
 }
 
 export async function signUpWithEmail(params: {

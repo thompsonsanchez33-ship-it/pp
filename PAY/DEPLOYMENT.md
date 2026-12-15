@@ -11,7 +11,14 @@ This repository is configured for both **Render Blueprint (`render.yaml`)** and 
    - **Start Command**: `npm start` (runs `node server.ts`, serving `dist/` with `/healthz` health check and SPA fallback)
    - **Health Check Path**: `/healthz`
 
-## Option 2: Manual Render Static Site (Alternative)
+## Option 2: Manual Render Web Service
+If creating a Web Service manually in the Render Dashboard:
+- **Root Directory**: Leave blank if files are at repo root, or set to your subfolder (e.g. `PAY`)
+- **Build Command**: `npm install && npm run build`
+- **Start Command**: `npm start`
+- **Health Check Path**: `/healthz`
+
+## Option 3: Manual Render Static Site (Alternative)
 If you prefer Render's Static Site hosting:
 - **Build Command**: `npm install && npm run build`
 - **Publish Directory**: `dist`

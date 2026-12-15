@@ -11,12 +11,22 @@ import { CurrencyCode } from '../types/wallet';
 interface AuthPanelProps {
   mode: 'signup' | 'signin';
   onModeChange: (mode: 'signup' | 'signin') => void;
+  externalError?: string | null;
 }
 
 function formatAuthError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes('auth/operation-not-allowed')) {
     return 'Email/Password authentication is not enabled in Firebase Console yet. Enable it under Authentication -> Sign-in method, or use Continue with Google below.';
+  }
+  if (raw.includes('auth/popup-blocked')) {
+    return 'Your browser blocked the Google sign-in popup. Allow pop-ups for this site (or open the app in a full browser tab), or sign up/sign in with Email & Password above.';
+  }
+  if (raw.includes('auth/unauthorized-domain')) {
+    return 'This hostname is not authorized in Firebase yet. Add it under Firebase Console -> Authentication -> Settings -> Authorized domains.';
+  }
+  if (raw.includes('auth/network-request-failed')) {
+    return 'Network error contacting authentication servers. Check your connection and try again.';
   }
   if (raw.includes('auth/email-already-in-use')) {
     return 'An account with this email already exists. Switch to Sign In to access it.';
@@ -36,7 +46,7 @@ function formatAuthError(err: unknown): string {
   return raw;
 }
 
-export const AuthPanel: React.FC<AuthPanelProps> = ({ mode, onModeChange }) => {
+export const AuthPanel: React.FC<AuthPanelProps> = ({ mode, onModeChange, externalError }) => {
   const [fullName, setFullName] = useState('');
   const [handle, setHandle] = useState('');
   const [currency, setCurrency] = useState<CurrencyCode>('USD');
@@ -192,12 +202,12 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({ mode, onModeChange }) => {
         </p>
       </div>
 
-      {errorMsg && (
+      {(errorMsg || externalError) && (
         <div
           role="alert"
           className="mt-4 border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-xs leading-relaxed text-[#DC2626]"
         >
-          {errorMsg}
+          {errorMsg || formatAuthError(externalError)}
         </div>
       )}
 
