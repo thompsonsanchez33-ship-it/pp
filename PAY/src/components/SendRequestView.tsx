@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Copy, UserCheck } from 'lucide-react';
 import {
   PaymentMethod,
@@ -11,6 +11,7 @@ import {
   formatTimestamp,
   parseDollarsToCents,
 } from '../types/wallet';
+import { formatActionError } from '../utils/paymentValidation';
 
 interface SendRequestViewProps {
   wallet: UserWallet;
@@ -71,13 +72,18 @@ export const SendRequestView: React.FC<SendRequestViewProps> = ({
   const [matchedMember, setMatchedMember] = useState<PublicHandleRecord | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [claimBusyId, setClaimBusyId] = useState<string | null>(null);
+  const [claimSuccess, setClaimSuccess] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<{
     id: string;
     mode: 'send' | 'request';
     recipient: string;
     amountCents: number;
+    fundingSource: string;
     deliveredToMember: boolean;
   } | null>(null);
+
+  const recipientNameRef = useRef(recipientName);
+  recipientNameRef.current = recipientName;
 
   useEffect(() => {
     if (prefilledContact) {
@@ -103,7 +109,7 @@ export const SendRequestView: React.FC<SendRequestViewProps> = ({
       try {
         const hit = await onLookupRecipient(trimmed);
         setMatchedMember(hit);
-        if (hit && !recipientName.trim()) {
+        if (hit && !recipientNameRef.current.trim()) {
           setRecipientName(hit.displayName);
         }
       } catch {
@@ -111,7 +117,7 @@ export const SendRequestView: React.FC<SendRequestViewProps> = ({
       }
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [recipientHandle, mode, onLookupRecipient, recipientName]);
+  }, [recipientHandle, mode, onLookupRecipient]);
 
   const amountCents = useMemo(() => parseDollarsToCents(amountInput), [amountInput]);
   const feeCents = useMemo(() => {
@@ -148,11 +154,15 @@ export const SendRequestView: React.FC<SendRequestViewProps> = ({
 
   const handleClaim = async (transfer: PeerTransferRecord) => {
     setErrorMsg(null);
+    setClaimSuccess(null);
     setClaimBusyId(transfer.id);
     try {
       await onClaimTransfer(transfer);
+      setClaimSuccess(
+        `Added ${formatCents(transfer.amountCents, wallet.currency)} from ${transfer.senderName} to your balance.`
+      );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to claim transfer.');
+      setErrorMsg(formatActionError(err, 'Unable to claim transfer.'));
     } finally {
       setClaimBusyId(null);
     }
@@ -161,6 +171,7 @@ export const SendRequestView: React.FC<SendRequestViewProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setClaimSuccess(null);
 
     const cleanName =
       matchedMember?.displayName ||
@@ -170,7 +181,7 @@ export const SendRequestView: React.FC<SendRequestViewProps> = ({
     const cleanHandle = recipientHandle.trim();
 
     if (!cleanHandle) {
-      setErrorMsg('Enter a recipient email address or @handle.');
+      setErrorMsg('Enter a recipient email address, @handle, or paypal.me link.');
       return;
     }
     if (amountCents <= 0) {
@@ -195,6 +206,7 @@ export const SendRequestView: React.FC<SendRequestViewProps> = ({
           mode: 'send',
           recipient: cleanName,
           amountCents: totalCents,
+          fundingSource: fundingLabel,
           deliveredToMember: res.deliveredToMember,
         });
       } else if (mode === 'request') {
@@ -209,13 +221,14 @@ export const SendRequestView: React.FC<SendRequestViewProps> = ({
           mode: 'request',
           recipient: cleanName,
           amountCents,
+          fundingSource: 'PayFlow Balance',
           deliveredToMember: res.sentToMember,
         });
       }
       setNote('');
       onClearPrefill();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Transaction failed.');
+      setErrorMsg(formatActionError(err, 'Transaction failed.'));
     } finally {
       setSubmitting(false);
     }
@@ -293,8 +306,9 @@ export const SendRequestView: React.FC<SendRequestViewProps> = ({
               </p>
               <p className="mt-0.5 font-mono text-xs text-[#475569] tabular-nums">
                 Reference {receipt.id} ·{' '}
+                {receipt.mode === 'send' ? `Paid via ${receipt.fundingSource} · ` : ''}
                 {receipt.deliveredToMember
-                  ? 'Delivered instantly to recipient PayFlow account'
+                  ? 'Delivered instantly to recipient account'
                   : 'Recorded in your verified ledger'}
               </p>
             </div>
@@ -302,6 +316,22 @@ export const SendRequestView: React.FC<SendRequestViewProps> = ({
           <button
             type="button"
             onClick={() => setReceipt(null)}
+            className="text-xs font-medium text-[#003087] hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {claimSuccess && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-4 border border-[#BBF7D0] bg-[#F0FDF4] px-4 py-3 text-sm font-medium text-[#16A34A]"
+        >
+          <span>{claimSuccess}</span>
+          <button
+            type="button"
+            onClick={() => setClaimSuccess(null)}
             className="text-xs font-medium text-[#003087] hover:underline"
           >
             Dismiss
@@ -359,14 +389,23 @@ export const SendRequestView: React.FC<SendRequestViewProps> = ({
             </div>
 
             <div className="border-t border-[#E2E8F0] pt-5">
-              <p className="text-xs font-medium text-[#0F172A]">Need to add funds yourself?</p>
-              <button
-                type="button"
-                onClick={onGoToWallet}
-                className="mt-2 min-h-[40px] border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-semibold text-[#003087] hover:border-[#003087]"
-              >
-                Deposit from Linked Card or Bank
-              </button>
+              <p className="text-xs font-medium text-[#0F172A]">Need to add funds or request a payment?</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={onGoToWallet}
+                  className="min-h-[40px] border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-semibold text-[#003087] hover:border-[#003087]"
+                >
+                  Deposit from Card or Bank
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onModeChange('request')}
+                  className="min-h-[40px] bg-[#003087] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0070BA]"
+                >
+                  Send Payment Request
+                </button>
+              </div>
             </div>
           </div>
 
@@ -468,7 +507,7 @@ export const SendRequestView: React.FC<SendRequestViewProps> = ({
 
               <div>
                 <label htmlFor="recipient-handle" className="block text-xs font-medium text-[#334155]">
-                  Email or @Handle
+                  Email, @Handle, or PayPal.Me Link
                 </label>
                 <input
                   id="recipient-handle"
@@ -476,14 +515,14 @@ export const SendRequestView: React.FC<SendRequestViewProps> = ({
                   required
                   value={recipientHandle}
                   onChange={(e) => setRecipientHandle(e.target.value)}
-                  placeholder="name@domain.com or @handle"
+                  placeholder="name@domain.com, @handle, or paypal.me/name"
                   maxLength={120}
                   className="mt-1.5 min-h-[42px] w-full border border-[#CBD5E1] bg-white px-3.5 text-sm text-[#0F172A] focus-visible:border-[#0070BA] focus-visible:outline-none"
                 />
                 {matchedMember && (
                   <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-[#16A34A]">
                     <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                    Registered PayFlow member ({matchedMember.displayName}) · Instant delivery
+                    Registered member ({matchedMember.displayName}) · Instant delivery
                   </p>
                 )}
               </div>
@@ -523,12 +562,43 @@ export const SendRequestView: React.FC<SendRequestViewProps> = ({
                     {paymentMethods.map((pm) => (
                       <option key={pm.id} value={pm.id}>
                         {pm.institution} ••{pm.last4}
+                        {pm.isPrimary ? ' (Preferred)' : ''}
                       </option>
                     ))}
                   </select>
                 </div>
               )}
             </div>
+
+            {mode === 'send' && fundingId === 'balance' && totalCents > wallet.balanceCents && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-xs text-[#92400E]">
+                <span>
+                  This transfer exceeds your available balance ({formatCents(wallet.balanceCents, wallet.currency)}).
+                </span>
+                <div className="flex items-center gap-2">
+                  {paymentMethods.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFundingId(
+                          (paymentMethods.find((m) => m.isPrimary) || paymentMethods[0]).id
+                        )
+                      }
+                      className="bg-[#003087] px-3 py-1.5 font-semibold text-white hover:bg-[#0070BA]"
+                    >
+                      Pay with Linked Card/Bank
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onGoToWallet}
+                    className="border border-[#D97706] bg-white px-3 py-1.5 font-semibold text-[#92400E]"
+                  >
+                    Link Card / Add Funds
+                  </button>
+                </div>
+              </div>
+            )}
 
             {mode === 'send' && (
               <div>

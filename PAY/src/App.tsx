@@ -650,6 +650,7 @@ function PayFlowShell() {
                   }) =>
                     addPaymentMethod({
                       uid: user.uid,
+                      existingMethodIds: paymentMethods.map((m) => m.id),
                       ...params,
                     })
                   }
@@ -675,22 +676,28 @@ function PayFlowShell() {
                 <RequestsView
                   requests={requests}
                   incomingPeerRequests={incomingPeerRequests}
+                  paymentMethods={paymentMethods}
+                  balanceCents={wallet.balanceCents}
                   currency={wallet.currency}
-                  onSettleRequest={(req, action) =>
+                  onSettleRequest={(req, action, funding) =>
                     settleMoneyRequest({
                       uid: user.uid,
                       request: req,
                       action,
                       currentBalanceCents: wallet.balanceCents,
+                      payFromBalance: funding?.payFromBalance ?? true,
+                      fundingSource: funding?.fundingSource ?? 'PayFlow Balance',
                     })
                   }
-                  onPayPeerRequest={(peerReq) =>
+                  onPayPeerRequest={(peerReq, funding) =>
                     payIncomingPeerRequest({
                       uid: user.uid,
                       payerName: wallet.displayName,
                       payerHandle: wallet.handle,
                       peerRequest: peerReq,
                       currentBalanceCents: wallet.balanceCents,
+                      payFromBalance: funding?.payFromBalance ?? true,
+                      fundingSource: funding?.fundingSource ?? 'PayFlow Balance',
                     })
                   }
                   onDeclinePeerRequest={declineIncomingTransfer}

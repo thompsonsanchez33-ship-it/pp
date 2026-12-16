@@ -2,20 +2,28 @@ import React, { useState } from 'react';
 import {
   CurrencyCode,
   MoneyRequestRecord,
+  PaymentMethod,
   PeerTransferRecord,
   formatCents,
   formatTimestamp,
 } from '../types/wallet';
+import { formatActionError } from '../utils/paymentValidation';
 
 interface RequestsViewProps {
   requests: MoneyRequestRecord[];
   incomingPeerRequests: PeerTransferRecord[];
+  paymentMethods: PaymentMethod[];
+  balanceCents: number;
   currency: CurrencyCode;
   onSettleRequest: (
     req: MoneyRequestRecord,
-    action: 'paid' | 'declined' | 'cancelled'
+    action: 'paid' | 'declined' | 'cancelled',
+    funding?: { payFromBalance: boolean; fundingSource: string }
   ) => Promise<void>;
-  onPayPeerRequest: (req: PeerTransferRecord) => Promise<void>;
+  onPayPeerRequest: (
+    req: PeerTransferRecord,
+    funding?: { payFromBalance: boolean; fundingSource: string }
+  ) => Promise<void>;
   onDeclinePeerRequest: (transferId: string) => Promise<void>;
   onCreateNew: () => void;
 }
@@ -23,6 +31,8 @@ interface RequestsViewProps {
 export const RequestsView: React.FC<RequestsViewProps> = ({
   requests,
   incomingPeerRequests,
+  paymentMethods,
+  balanceCents,
   currency,
   onSettleRequest,
   onPayPeerRequest,
@@ -30,7 +40,17 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
   onCreateNew,
 }) => {
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [fundingId, setFundingId] = useState<string>('balance');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const selectedMethod = paymentMethods.find((m) => m.id === fundingId);
+  const fundingOption =
+    fundingId === 'balance' || !selectedMethod
+      ? { payFromBalance: true, fundingSource: 'PayFlow Balance' }
+      : {
+          payFromBalance: false,
+          fundingSource: `${selectedMethod.institution} ••${selectedMethod.last4}`,
+        };
 
   const handleAction = async (
     req: MoneyRequestRecord,
@@ -39,9 +59,9 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
     setErrorMsg(null);
     setBusyId(req.id);
     try {
-      await onSettleRequest(req, action);
+      await onSettleRequest(req, action, action === 'paid' ? fundingOption : undefined);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to update request.');
+      setErrorMsg(formatActionError(err, 'Unable to update request.'));
     } finally {
       setBusyId(null);
     }
@@ -51,9 +71,9 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
     setErrorMsg(null);
     setBusyId(req.id);
     try {
-      await onPayPeerRequest(req);
+      await onPayPeerRequest(req, fundingOption);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to pay request.');
+      setErrorMsg(formatActionError(err, 'Unable to pay request.'));
     } finally {
       setBusyId(null);
     }
@@ -65,12 +85,15 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
     try {
       await onDeclinePeerRequest(id);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to decline request.');
+      setErrorMsg(formatActionError(err, 'Unable to decline request.'));
     } finally {
       setBusyId(null);
     }
   };
 
+  const hasOpenIncoming =
+    incomingPeerRequests.length > 0 ||
+    requests.some((r) => r.status === 'open' && r.kind === 'incoming');
   const hasAny = requests.length > 0 || incomingPeerRequests.length > 0;
 
   return (
@@ -81,7 +104,7 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
             Money Requests & Invoices
           </h1>
           <p className="text-xs text-[#475569]">
-            Pay incoming requests from other members or manage outgoing payment requests
+            Pay incoming requests from your balance or linked card, or manage outgoing payment requests
           </p>
         </div>
         <button
@@ -92,6 +115,30 @@ export const RequestsView: React.FC<RequestsViewProps> = ({
           New Payment Request
         </button>
       </div>
+
+      {hasOpenIncoming && (
+        <div className="flex flex-wrap items-center justify-between gap-4 border border-[#E2E8F0] bg-white px-6 py-4">
+          <label htmlFor="requests-funding-source" className="text-xs font-semibold text-[#334155]">
+            Pay incoming requests using:
+          </label>
+          <select
+            id="requests-funding-source"
+            value={fundingId}
+            onChange={(e) => setFundingId(e.target.value)}
+            className="min-h-[38px] w-full border border-[#CBD5E1] bg-white px-3 text-xs font-medium text-[#0F172A] sm:w-auto sm:min-w-[260px]"
+          >
+            <option value="balance">
+              PayFlow Balance ({formatCents(balanceCents, currency)})
+            </option>
+            {paymentMethods.map((pm) => (
+              <option key={pm.id} value={pm.id}>
+                {pm.institution} ••{pm.last4}
+                {pm.isPrimary ? ' (Preferred)' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {errorMsg && (
         <div

@@ -18,6 +18,7 @@ import {
   formatCents,
   formatTimestamp,
 } from '../types/wallet';
+import { formatActionError } from '../utils/paymentValidation';
 
 interface SummaryViewProps {
   wallet: UserWallet;
@@ -59,7 +60,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
     try {
       await onSettleRequest(req, action);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not update request.');
+      setActionError(formatActionError(err, 'Could not update request.'));
     } finally {
       setSettlingId(null);
     }
@@ -71,7 +72,7 @@ export const SummaryView: React.FC<SummaryViewProps> = ({
     try {
       await onClaimTransfer(transfer);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not claim transfer.');
+      setActionError(formatActionError(err, 'Could not claim transfer.'));
     } finally {
       setSettlingId(null);
     }

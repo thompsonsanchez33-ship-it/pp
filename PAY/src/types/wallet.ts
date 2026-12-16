@@ -137,8 +137,10 @@ export function formatCents(cents: number, currency: CurrencyCode = 'USD'): stri
 }
 
 export function parseDollarsToCents(input: string): number {
-  const cleaned = input.replace(/[^0-9.]/g, '');
-  if (!cleaned) return 0;
+  const trimmed = input.trim();
+  if (!trimmed || trimmed.startsWith('-')) return 0;
+  const cleaned = trimmed.replace(/[$,\s]/g, '');
+  if (!/^\d*(?:\.\d*)?$/.test(cleaned) || cleaned === '.') return 0;
   const value = Number.parseFloat(cleaned);
   if (!Number.isFinite(value) || value <= 0) return 0;
   return Math.round(value * 100);

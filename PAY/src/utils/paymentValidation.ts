@@ -3,6 +3,9 @@ export type CardNetwork =
   | 'Mastercard'
   | 'American Express'
   | 'Discover'
+  | 'JCB'
+  | 'Diners Club'
+  | 'UnionPay'
   | 'Card';
 
 export function digitsOnly(value: string): string {
@@ -17,7 +20,12 @@ export function detectCardBrand(cardNumber: string): CardNetwork {
     return 'Mastercard';
   }
   if (/^3[47]/.test(d)) return 'American Express';
-  if (/^(6011|65|64[4-9])/.test(d)) return 'Discover';
+  if (/^(6011|65|64[4-9]|622(?:12[6-9]|1[3-9][0-9]|[2-8][0-9]{2}|9[01][0-9]|92[0-5]))/.test(d)) {
+    return 'Discover';
+  }
+  if (/^35(?:2[89]|[3-8][0-9])/.test(d)) return 'JCB';
+  if (/^3(?:0[0-5]|[689])/.test(d)) return 'Diners Club';
+  if (/^62/.test(d)) return 'UnionPay';
   return 'Card';
 }
 
@@ -30,13 +38,31 @@ export function formatCardNumberInput(raw: string): string {
     const p3 = d.slice(10, 15);
     return [p1, p2, p3].filter(Boolean).join(' ');
   }
+  if (brand === 'Diners Club') {
+    const p1 = d.slice(0, 4);
+    const p2 = d.slice(4, 10);
+    const p3 = d.slice(10, 14);
+    return [p1, p2, p3].filter(Boolean).join(' ');
+  }
   return d.replace(/(.{4})/g, '$1 ').trim();
 }
 
 export function formatExpiryInput(raw: string): string {
-  const d = digitsOnly(raw).slice(0, 4);
-  if (d.length <= 2) return d;
-  return `${d.slice(0, 2)}/${d.slice(2, 4)}`;
+  const trimmed = raw.trim();
+  const slashMatch = /^([0-9]{1,2})\s*\/\s*([0-9]{2,4})$/.exec(trimmed);
+  if (slashMatch) {
+    const mm = slashMatch[1].padStart(2, '0').slice(0, 2);
+    const yy = slashMatch[2].length === 4 ? slashMatch[2].slice(2, 4) : slashMatch[2];
+    return `${mm}/${yy}`;
+  }
+
+  const d = digitsOnly(trimmed);
+  if (d.length === 6 && d.slice(2, 4) === '20') {
+    return `${d.slice(0, 2)}/${d.slice(4, 6)}`;
+  }
+  const capped = d.slice(0, 4);
+  if (capped.length <= 2) return capped;
+  return `${capped.slice(0, 2)}/${capped.slice(2, 4)}`;
 }
 
 export function isValidLuhn(cardNumber: string): boolean {
@@ -102,4 +128,23 @@ export function normalizeEmailLookupKey(email: string): string {
 export function normalizeHandleLookupKey(handle: string): string {
   const clean = handle.trim().toLowerCase().replace(/^@/, '').replace(/[^a-z0-9]/g, '_');
   return `handle_${clean}`.slice(0, 120);
+}
+
+export function formatActionError(err: unknown, fallback: string): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  if (!raw) return fallback;
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      if (parsed.error) {
+        if (parsed.error.includes('Missing or insufficient permissions')) {
+          return 'Permission denied while saving. Please verify your email or sign in again.';
+        }
+        return parsed.error;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return raw;
 }

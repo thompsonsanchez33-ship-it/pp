@@ -11,6 +11,7 @@ import {
 import {
   detectCardBrand,
   digitsOnly,
+  formatActionError,
   formatCardNumberInput,
   formatExpiryInput,
   isValidAbaRouting,
@@ -61,13 +62,14 @@ export const WalletView: React.FC<WalletViewProps> = ({
   } | null>(null);
 
   const [showAddForm, setShowAddForm] = useState(false);
-  const [kind, setKind] = useState<PaymentMethodKind>('debit');
+  const [kind, setKind] = useState<PaymentMethodKind>('credit');
   const [cardholderName, setCardholderName] = useState(wallet.displayName || '');
   const [cardNumber, setCardNumber] = useState('');
   const [expiry, setExpiry] = useState('');
   const [cvv, setCvv] = useState('');
   const [billingZip, setBillingZip] = useState('');
   const [issuerNickname, setIssuerNickname] = useState('');
+  const [makePreferred, setMakePreferred] = useState(false);
 
   const [bankName, setBankName] = useState('');
   const [routingNumber, setRoutingNumber] = useState('');
@@ -120,7 +122,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
     } catch (err) {
       setTransferFeedback({
         type: 'error',
-        message: err instanceof Error ? err.message : 'Transfer could not be completed.',
+        message: formatActionError(err, 'Transfer could not be completed.'),
       });
     } finally {
       setTransferBusy(false);
@@ -132,7 +134,8 @@ export const WalletView: React.FC<WalletViewProps> = ({
     setMethodError(null);
     setMethodSuccess(null);
 
-    const holder = cardholderName.trim() || wallet.displayName;
+    const holder = cardholderName.trim() || wallet.displayName || 'Cardholder';
+    const shouldBePrimary = makePreferred || paymentMethods.length === 0;
 
     if (kind === 'bank') {
       if (!bankName.trim()) {
@@ -160,16 +163,17 @@ export const WalletView: React.FC<WalletViewProps> = ({
           last4,
           expiry: 'N/A',
           billingZip: billingZip.trim() || '00000',
-          isPrimary: paymentMethods.length === 0,
+          isPrimary: shouldBePrimary,
         });
         setBankName('');
         setRoutingNumber('');
         setAccountNumber('');
         setBillingZip('');
+        setMakePreferred(false);
         setShowAddForm(false);
         setMethodSuccess(`Linked ${bankName.trim()} ${accountSubtype} ••${last4}.`);
       } catch (err) {
-        setMethodError(err instanceof Error ? err.message : 'Could not link bank account.');
+        setMethodError(formatActionError(err, 'Could not link bank account.'));
       } finally {
         setAddBusy(false);
       }
@@ -213,7 +217,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
         last4,
         expiry: expiry.trim(),
         billingZip: billingZip.trim(),
-        isPrimary: paymentMethods.length === 0,
+        isPrimary: shouldBePrimary,
       });
       // Clear sensitive card inputs immediately after tokenization
       setCardNumber('');
@@ -221,10 +225,11 @@ export const WalletView: React.FC<WalletViewProps> = ({
       setCvv('');
       setBillingZip('');
       setIssuerNickname('');
+      setMakePreferred(false);
       setShowAddForm(false);
       setMethodSuccess(`Verified & linked ${label} ••${last4}.`);
     } catch (err) {
-      setMethodError(err instanceof Error ? err.message : 'Could not link card.');
+      setMethodError(formatActionError(err, 'Could not link card.'));
     } finally {
       setAddBusy(false);
     }
@@ -605,6 +610,17 @@ export const WalletView: React.FC<WalletViewProps> = ({
                 </>
               )}
 
+              <label className="flex items-center gap-2 text-xs font-medium text-[#334155]">
+                <input
+                  type="checkbox"
+                  checked={makePreferred || paymentMethods.length === 0}
+                  disabled={paymentMethods.length === 0}
+                  onChange={(e) => setMakePreferred(e.target.checked)}
+                  className="h-4 w-4 accent-[#003087]"
+                />
+                Set as preferred payment method for checkout & transfers
+              </label>
+
               <p className="flex items-center gap-1.5 text-[11px] text-[#475569]">
                 <Lock className="h-3.5 w-3.5 text-[#16A34A]" aria-hidden="true" />
                 Verified locally and tokenized—full card, CVV, and account numbers are never stored.
@@ -625,7 +641,7 @@ export const WalletView: React.FC<WalletViewProps> = ({
                   ? 'Verifying & Tokenizing...'
                   : kind === 'bank'
                     ? 'Link Bank Account'
-                    : `Link ${detectedBrand} Card`}
+                    : `Link ${detectedBrand} ${kind === 'credit' ? 'Credit' : 'Debit'} Card`}
               </button>
             </form>
           )}
@@ -657,7 +673,13 @@ export const WalletView: React.FC<WalletViewProps> = ({
                         {pm.institution}
                       </p>
                       <p className="font-mono text-xs text-[#475569] tabular-nums">
-                        {pm.brand || pm.kind.toUpperCase()} ••{pm.last4}
+                        {pm.brand || pm.kind.toUpperCase()} ·{' '}
+                        {pm.kind === 'credit'
+                          ? 'Credit Card'
+                          : pm.kind === 'debit'
+                            ? 'Debit Card'
+                            : 'Bank'}{' '}
+                        ••{pm.last4}
                         {pm.kind !== 'bank' && ` · Exp ${pm.expiry}`}
                         {pm.isPrimary && ' · Preferred'}
                       </p>

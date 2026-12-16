@@ -266,10 +266,24 @@ async function syncPublicHandles(
   }
 }
 
+function sanitizeSenderHandle(handle: string): string {
+  const cleaned = handle.trim().slice(0, 60);
+  return cleaned.length >= 2 ? cleaned : '@member';
+}
+
+function normalizeRecipientIdentifier(identifier: string): string {
+  let trimmed = identifier.trim();
+  const meMatch = /^(?:https?:\/\/)?(?:www\.)?(?:paypal\.me|payflow\.me)\/([^/?#]+)/i.exec(trimmed);
+  if (meMatch?.[1]) {
+    trimmed = meMatch[1].startsWith('@') ? meMatch[1] : `@${meMatch[1]}`;
+  }
+  return trimmed;
+}
+
 export async function lookupRecipient(
   identifier: string
 ): Promise<PublicHandleRecord | null> {
-  const trimmed = identifier.trim();
+  const trimmed = normalizeRecipientIdentifier(identifier);
   if (!trimmed) return null;
 
   const isEmail = trimmed.includes('@') && trimmed.includes('.');
@@ -329,7 +343,8 @@ export async function sendMoney(params: {
     );
   }
 
-  const matchedRecipient = await lookupRecipient(counterpartyHandle);
+  const cleanHandle = normalizeRecipientIdentifier(counterpartyHandle).slice(0, 120);
+  const matchedRecipient = await lookupRecipient(cleanHandle);
   if (matchedRecipient && matchedRecipient.uid === uid) {
     throw new Error(
       'You cannot send money to your own account. Use Add Funds in Wallet to deposit.'
@@ -350,7 +365,7 @@ export async function sendMoney(params: {
   const resolvedName = (
     matchedRecipient?.displayName ||
     counterpartyName ||
-    counterpartyHandle.split('@')[0] ||
+    cleanHandle.split('@')[0] ||
     'Recipient'
   )
     .trim()
@@ -360,13 +375,13 @@ export async function sendMoney(params: {
     ownerId: uid,
     direction: 'sent',
     status: 'completed',
-    counterpartyName: resolvedName,
-    counterpartyHandle: counterpartyHandle.trim().slice(0, 120),
+    counterpartyName: resolvedName || 'Recipient',
+    counterpartyHandle: cleanHandle || 'recipient',
     category,
     amountCents,
     feeCents,
     note: note.trim().slice(0, 240),
-    fundingSource: fundingSource.trim().slice(0, 80),
+    fundingSource: fundingSource.trim().slice(0, 80) || 'PayFlow Balance',
     createdAt: now,
     updatedAt: now,
   });
@@ -378,11 +393,11 @@ export async function sendMoney(params: {
     batch.set(doc(db, 'transfers', txId), {
       kind: 'payment',
       senderUid: uid,
-      senderName: senderName.slice(0, 100),
-      senderHandle: senderHandle.slice(0, 60),
+      senderName: senderName.trim().slice(0, 100) || 'PayFlow Member',
+      senderHandle: sanitizeSenderHandle(senderHandle),
       recipientUid: matchedRecipient.uid,
-      recipientName: resolvedName,
-      recipientHandle: counterpartyHandle.trim().slice(0, 120),
+      recipientName: resolvedName || 'Recipient',
+      recipientHandle: cleanHandle || matchedRecipient.handle,
       category,
       amountCents,
       feeCents,
@@ -438,12 +453,12 @@ export async function claimIncomingTransfer(
         ownerId: uid,
         direction: 'received',
         status: 'completed',
-        counterpartyName: tData.senderName,
-        counterpartyHandle: tData.senderHandle,
+        counterpartyName: (tData.senderName as string) || 'PayFlow Member',
+        counterpartyHandle: (tData.senderHandle as string) || (tData.senderName as string) || '@member',
         category: tData.category,
         amountCents: tData.amountCents,
         feeCents: 0,
-        note: tData.note || 'Received PayFlow transfer',
+        note: (tData.note as string) || 'Received PayFlow transfer',
         fundingSource: 'PayFlow Instant Transfer',
         createdAt: now,
         updatedAt: now,
@@ -479,7 +494,8 @@ export async function createMoneyRequest(params: {
   note: string;
 }): Promise<{ reqId: string; sentToMember: boolean }> {
   const reqId = makeId('req');
-  const matchedRecipient = await lookupRecipient(params.counterpartyHandle);
+  const cleanHandle = normalizeRecipientIdentifier(params.counterpartyHandle).slice(0, 120);
+  const matchedRecipient = await lookupRecipient(cleanHandle);
   if (matchedRecipient && matchedRecipient.uid === params.uid) {
     throw new Error('You cannot request money from your own account.');
   }
@@ -489,7 +505,7 @@ export async function createMoneyRequest(params: {
   const resolvedName = (
     matchedRecipient?.displayName ||
     params.counterpartyName ||
-    params.counterpartyHandle.split('@')[0] ||
+    cleanHandle.split('@')[0] ||
     'Recipient'
   )
     .trim()
@@ -498,8 +514,8 @@ export async function createMoneyRequest(params: {
   batch.set(doc(db, 'users', params.uid, 'moneyRequests', reqId), {
     ownerId: params.uid,
     kind: 'outgoing',
-    counterpartyName: resolvedName,
-    counterpartyHandle: params.counterpartyHandle.trim().slice(0, 120),
+    counterpartyName: resolvedName || 'Recipient',
+    counterpartyHandle: cleanHandle || 'recipient',
     amountCents: params.amountCents,
     note: params.note.trim().slice(0, 240),
     status: 'open',
@@ -513,11 +529,11 @@ export async function createMoneyRequest(params: {
     batch.set(doc(db, 'transfers', reqId), {
       kind: 'request',
       senderUid: params.uid,
-      senderName: params.senderName.slice(0, 100),
-      senderHandle: params.senderHandle.slice(0, 60),
+      senderName: params.senderName.trim().slice(0, 100) || 'PayFlow Member',
+      senderHandle: sanitizeSenderHandle(params.senderHandle),
       recipientUid: matchedRecipient.uid,
-      recipientName: resolvedName,
-      recipientHandle: params.counterpartyHandle.trim().slice(0, 120),
+      recipientName: resolvedName || 'Recipient',
+      recipientHandle: cleanHandle || matchedRecipient.handle,
       category: 'request',
       amountCents: params.amountCents,
       feeCents: 0,
@@ -546,10 +562,23 @@ export async function payIncomingPeerRequest(params: {
   payerHandle: string;
   peerRequest: PeerTransferRecord;
   currentBalanceCents: number;
+  payFromBalance?: boolean;
+  fundingSource?: string;
 }): Promise<void> {
-  const { uid, payerName, payerHandle, peerRequest, currentBalanceCents } = params;
-  if (peerRequest.amountCents > currentBalanceCents) {
-    throw new Error('Insufficient PayFlow balance to pay this request. Add funds in Wallet first.');
+  const {
+    uid,
+    payerName,
+    payerHandle,
+    peerRequest,
+    currentBalanceCents,
+    payFromBalance = true,
+    fundingSource = 'PayFlow Balance',
+  } = params;
+
+  if (payFromBalance && peerRequest.amountCents > currentBalanceCents) {
+    throw new Error(
+      'Insufficient PayFlow balance to pay this request. Select a linked card or add funds in Wallet.'
+    );
   }
 
   const batch = writeBatch(db);
@@ -562,23 +591,25 @@ export async function payIncomingPeerRequest(params: {
     updatedAt: now,
   });
 
-  // 2. Debit payer's balance & record sent transaction
-  batch.update(doc(db, 'users', uid), {
-    balanceCents: currentBalanceCents - peerRequest.amountCents,
-    updatedAt: now,
-  });
+  // 2. Debit payer's balance if paying from balance & record sent transaction
+  if (payFromBalance) {
+    batch.update(doc(db, 'users', uid), {
+      balanceCents: currentBalanceCents - peerRequest.amountCents,
+      updatedAt: now,
+    });
+  }
 
   batch.set(doc(db, 'users', uid, 'transactions', payTxId), {
     ownerId: uid,
     direction: 'sent',
     status: 'completed',
-    counterpartyName: peerRequest.senderName,
-    counterpartyHandle: peerRequest.senderHandle,
+    counterpartyName: peerRequest.senderName || 'PayFlow Member',
+    counterpartyHandle: peerRequest.senderHandle || '@member',
     category: 'request',
     amountCents: peerRequest.amountCents,
     feeCents: 0,
     note: peerRequest.note || 'Paid payment request',
-    fundingSource: 'PayFlow Balance',
+    fundingSource: fundingSource.trim().slice(0, 80) || 'PayFlow Balance',
     createdAt: now,
     updatedAt: now,
   });
@@ -587,11 +618,11 @@ export async function payIncomingPeerRequest(params: {
   batch.set(doc(db, 'transfers', payTxId), {
     kind: 'payment',
     senderUid: uid,
-    senderName: payerName.slice(0, 100),
-    senderHandle: payerHandle.slice(0, 60),
+    senderName: payerName.trim().slice(0, 100) || 'PayFlow Member',
+    senderHandle: sanitizeSenderHandle(payerHandle),
     recipientUid: peerRequest.senderUid,
-    recipientName: peerRequest.senderName,
-    recipientHandle: peerRequest.senderHandle,
+    recipientName: peerRequest.senderName || 'PayFlow Member',
+    recipientHandle: peerRequest.senderHandle || '@member',
     category: 'request',
     amountCents: peerRequest.amountCents,
     feeCents: 0,
@@ -613,15 +644,27 @@ export async function settleMoneyRequest(params: {
   request: MoneyRequestRecord;
   action: 'paid' | 'declined' | 'cancelled';
   currentBalanceCents: number;
+  payFromBalance?: boolean;
+  fundingSource?: string;
 }): Promise<void> {
-  const { uid, request, action, currentBalanceCents } = params;
+  const {
+    uid,
+    request,
+    action,
+    currentBalanceCents,
+    payFromBalance = true,
+    fundingSource = 'PayFlow Balance',
+  } = params;
 
   if (
     action === 'paid' &&
     request.kind === 'incoming' &&
+    payFromBalance &&
     request.amountCents > currentBalanceCents
   ) {
-    throw new Error('Insufficient PayFlow balance to pay this request. Add funds in Wallet first.');
+    throw new Error(
+      'Insufficient PayFlow balance to pay this request. Select a linked card or add funds in Wallet.'
+    );
   }
 
   const batch = writeBatch(db);
@@ -634,14 +677,16 @@ export async function settleMoneyRequest(params: {
 
   if (action === 'paid') {
     const isIncomingBill = request.kind === 'incoming';
-    const nextBalance = isIncomingBill
-      ? currentBalanceCents - request.amountCents
-      : currentBalanceCents + request.amountCents;
+    if (!isIncomingBill || payFromBalance) {
+      const nextBalance = isIncomingBill
+        ? currentBalanceCents - request.amountCents
+        : currentBalanceCents + request.amountCents;
 
-    batch.update(doc(db, 'users', uid), {
-      balanceCents: nextBalance,
-      updatedAt: now,
-    });
+      batch.update(doc(db, 'users', uid), {
+        balanceCents: nextBalance,
+        updatedAt: now,
+      });
+    }
 
     const txId = makeId('tx');
     batch.set(doc(db, 'users', uid, 'transactions', txId), {
@@ -654,7 +699,9 @@ export async function settleMoneyRequest(params: {
       amountCents: request.amountCents,
       feeCents: 0,
       note: request.note || 'Settled money request',
-      fundingSource: 'PayFlow Balance',
+      fundingSource: isIncomingBill
+        ? fundingSource.trim().slice(0, 80) || 'PayFlow Balance'
+        : 'PayFlow Balance',
       createdAt: now,
       updatedAt: now,
     });
@@ -732,6 +779,7 @@ export async function addPaymentMethod(params: {
   expiry: string;
   billingZip: string;
   isPrimary: boolean;
+  existingMethodIds?: string[];
 }): Promise<void> {
   if (!/^[0-9]{4}$/.test(params.last4)) {
     throw new Error('Last 4 digits must be exactly 4 numeric digits.');
@@ -741,15 +789,28 @@ export async function addPaymentMethod(params: {
   const batch = writeBatch(db);
   const now = serverTimestamp();
 
+  if (params.isPrimary && params.existingMethodIds?.length) {
+    for (const existingId of params.existingMethodIds) {
+      batch.update(doc(db, 'users', params.uid, 'paymentMethods', existingId), {
+        isPrimary: false,
+        updatedAt: now,
+      });
+    }
+  }
+
+  const safeBrand = params.brand.trim().slice(0, 40);
+  const safeInstitution = params.institution.trim().slice(0, 80);
+  const safeHolder = params.cardholderName.trim().slice(0, 100);
+
   batch.set(doc(db, 'users', params.uid, 'paymentMethods', methodId), {
     ownerId: params.uid,
     kind: params.kind,
-    brand: params.brand.trim().slice(0, 40) || 'Card',
-    institution: params.institution.trim().slice(0, 80),
-    cardholderName: params.cardholderName.trim().slice(0, 100),
+    brand: safeBrand.length >= 2 ? safeBrand : 'Card',
+    institution: safeInstitution || 'Linked Card',
+    cardholderName: safeHolder || 'Cardholder',
     last4: params.last4,
     expiry: params.kind === 'bank' ? 'N/A' : params.expiry.trim().slice(0, 7) || '12/29',
-    billingZip: params.billingZip.trim().slice(0, 16),
+    billingZip: params.billingZip.trim().slice(0, 16) || '00000',
     isPrimary: params.isPrimary,
     createdAt: now,
     updatedAt: now,
