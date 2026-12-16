@@ -1,37 +1,19 @@
-import React, { useEffect, useState } from 'react';
-import { User, onAuthStateChanged } from 'firebase/auth';
+import React, { useCallback, useEffect, useState } from 'react';
+import { LogOut, Menu, ShieldCheck, X } from 'lucide-react';
 import {
-  collection,
-  doc,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  where,
-} from 'firebase/firestore';
-import { LogOut, MailCheck, Menu, ShieldCheck, X } from 'lucide-react';
-import {
-  OperationType,
-  auth,
-  completeGoogleRedirectSignIn,
-  db,
-  handleFirestoreError,
-  resendVerificationEmail,
-  signOutAccount,
-  testConnection,
-} from './firebase';
-import {
+  WorkspaceSnapshot,
   addPaymentMethod,
   claimIncomingTransfer,
   createMoneyRequest,
   declineIncomingTransfer,
-  ensureWalletInitialized,
+  fetchWorkspace,
   lookupRecipient,
   payIncomingPeerRequest,
   removePaymentMethod,
   sendMoney,
   setPrimaryPaymentMethod,
   settleMoneyRequest,
+  signOutAccount,
   transferBalance,
   updateCurrencyPreference,
 } from './services/walletService';
@@ -53,7 +35,6 @@ import { SendRequestView } from './components/SendRequestView';
 import { WalletView } from './components/WalletView';
 import { ActivityView } from './components/ActivityView';
 import { RequestsView } from './components/RequestsView';
-import { formatActionError } from './utils/paymentValidation';
 
 type AppTab = 'summary' | 'send' | 'wallet' | 'activity' | 'requests';
 
@@ -66,20 +47,14 @@ const NAV_TABS: { id: AppTab; label: string }[] = [
 ];
 
 function PayFlowShell() {
-  const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
-  const [emailVerified, setEmailVerified] = useState(false);
   const [authMode, setAuthMode] = useState<'signup' | 'signin'>('signup');
   const [authError, setAuthError] = useState<string | null>(null);
-  const [verifyMessage, setVerifyMessage] = useState<string | null>(null);
-  const [checkingVerify, setCheckingVerify] = useState(false);
 
   const [wallet, setWallet] = useState<UserWallet | null>(null);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [requests, setRequests] = useState<MoneyRequestRecord[]>([]);
   const [incomingTransfers, setIncomingTransfers] = useState<PeerTransferRecord[]>([]);
-  const [loadingWorkspace, setLoadingWorkspace] = useState(false);
 
   const [activeTab, setActiveTab] = useState<AppTab>('summary');
   const [sendMode, setSendMode] = useState<'send' | 'request' | 'receive'>('send');
@@ -91,6 +66,23 @@ function PayFlowShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [heroBroken, setHeroBroken] = useState(false);
 
+  const applyWorkspace = useCallback((snap: WorkspaceSnapshot) => {
+    setWallet(snap.wallet);
+    setPaymentMethods(snap.paymentMethods);
+    setTransactions(snap.transactions);
+    setRequests(snap.requests);
+    setIncomingTransfers(snap.incomingTransfers);
+  }, []);
+
+  const clearWorkspace = useCallback(() => {
+    setWallet(null);
+    setPaymentMethods([]);
+    setTransactions([]);
+    setRequests([]);
+    setIncomingTransfers([]);
+    setMobileMenuOpen(false);
+  }, []);
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const payHandle = params.get('pay');
@@ -100,151 +92,25 @@ function PayFlowShell() {
       setSendMode('send');
       setActiveTab('send');
     }
-
-    testConnection();
-    completeGoogleRedirectSignIn().catch((err) => {
-      setAuthError(err instanceof Error ? err.message : 'Unable to complete Google sign-in.');
-    });
-
-    const unsub = onAuthStateChanged(auth, async (nextUser) => {
-      setAuthError(null);
-      setUser(nextUser);
-      setEmailVerified(Boolean(nextUser?.emailVerified));
-      setAuthReady(true);
-
-      if (nextUser && nextUser.emailVerified) {
-        setLoadingWorkspace(true);
-        try {
-          await ensureWalletInitialized(nextUser);
-        } catch (err) {
-          setAuthError(err instanceof Error ? err.message : 'Unable to initialize wallet.');
-        } finally {
-          setLoadingWorkspace(false);
-        }
-      } else {
-        setWallet(null);
-        setPaymentMethods([]);
-        setTransactions([]);
-        setRequests([]);
-        setIncomingTransfers([]);
-      }
-    });
-    return unsub;
   }, []);
 
-  const uid = user?.uid;
-
+  // Refresh incoming transfers & workspace periodically while signed in
+  const signedInUid = wallet?.uid;
   useEffect(() => {
-    if (!authReady || !uid || !emailVerified) return;
+    if (!signedInUid) return;
+    const intervalId = window.setInterval(() => {
+      fetchWorkspace()
+        .then(applyWorkspace)
+        .catch(() => {
+          // Ignore transient polling failures
+        });
+    }, 8000);
+    return () => window.clearInterval(intervalId);
+  }, [signedInUid, applyWorkspace]);
 
-    const userPath = `users/${uid}`;
-    const unsubWallet = onSnapshot(
-      doc(db, 'users', uid),
-      (snap) => {
-        if (snap.exists()) {
-          setWallet(snap.data() as UserWallet);
-        }
-      },
-      (error) => handleFirestoreError(error, OperationType.GET, userPath)
-    );
-
-    const methodsPath = `users/${uid}/paymentMethods`;
-    const unsubMethods = onSnapshot(
-      query(collection(db, 'users', uid, 'paymentMethods'), limit(20)),
-      (snap) => {
-        setPaymentMethods(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PaymentMethod, 'id'>) }))
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, methodsPath)
-    );
-
-    const txPath = `users/${uid}/transactions`;
-    const unsubTx = onSnapshot(
-      query(
-        collection(db, 'users', uid, 'transactions'),
-        orderBy('createdAt', 'desc'),
-        limit(50)
-      ),
-      (snap) => {
-        setTransactions(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TransactionRecord, 'id'>) }))
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, txPath)
-    );
-
-    const reqPath = `users/${uid}/moneyRequests`;
-    const unsubReq = onSnapshot(
-      query(
-        collection(db, 'users', uid, 'moneyRequests'),
-        orderBy('createdAt', 'desc'),
-        limit(50)
-      ),
-      (snap) => {
-        setRequests(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MoneyRequestRecord, 'id'>) }))
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, reqPath)
-    );
-
-    const transfersPath = 'transfers';
-    const unsubTransfers = onSnapshot(
-      query(
-        collection(db, 'transfers'),
-        where('recipientUid', '==', uid),
-        where('status', '==', 'unclaimed'),
-        limit(50)
-      ),
-      (snap) => {
-        setIncomingTransfers(
-          snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<PeerTransferRecord, 'id'>) }))
-        );
-      },
-      (error) => handleFirestoreError(error, OperationType.LIST, transfersPath)
-    );
-
-    return () => {
-      unsubWallet();
-      unsubMethods();
-      unsubTx();
-      unsubReq();
-      unsubTransfers();
-    };
-  }, [authReady, uid, emailVerified]);
-
-  const handleRefreshVerification = async () => {
-    if (!auth.currentUser) return;
-    setVerifyMessage(null);
-    setCheckingVerify(true);
-    try {
-      await auth.currentUser.reload();
-      await auth.currentUser.getIdToken(true);
-      if (auth.currentUser.emailVerified) {
-        setEmailVerified(true);
-        setLoadingWorkspace(true);
-        await ensureWalletInitialized(auth.currentUser);
-        setLoadingWorkspace(false);
-      } else {
-        setVerifyMessage('Email not verified yet. Open the verification link sent to your inbox, then click again.');
-      }
-    } catch (err) {
-      setVerifyMessage(err instanceof Error ? err.message : 'Unable to refresh status.');
-    } finally {
-      setCheckingVerify(false);
-    }
-  };
-
-  const handleResendVerification = async () => {
-    if (!auth.currentUser) return;
-    setVerifyMessage(null);
-    try {
-      await resendVerificationEmail(auth.currentUser);
-      setVerifyMessage(`Verification email resent to ${auth.currentUser.email}.`);
-    } catch (err) {
-      setVerifyMessage(err instanceof Error ? err.message : 'Wait a moment before resending.');
-    }
+  const handleSignOut = async () => {
+    await signOutAccount();
+    clearWorkspace();
   };
 
   const scrollToAuth = (mode: 'signup' | 'signin') => {
@@ -281,7 +147,7 @@ function PayFlowShell() {
             PayFlow
           </button>
 
-          {user && emailVerified ? (
+          {wallet ? (
             <nav aria-label="Primary navigation" className="hidden items-center gap-6 md:flex">
               {NAV_TABS.map((tab) => {
                 const active = activeTab === tab.id;
@@ -320,7 +186,7 @@ function PayFlowShell() {
           )}
 
           <div className="flex items-center gap-3 shrink-0">
-            {user && emailVerified ? (
+            {wallet ? (
               <button
                 type="button"
                 onClick={() => {
@@ -330,14 +196,6 @@ function PayFlowShell() {
                 className="min-h-[38px] bg-white px-4 py-1.5 text-xs font-semibold text-[#003087] whitespace-nowrap shrink-0 transition-colors hover:bg-[#EFF6FF]"
               >
                 Send Money
-              </button>
-            ) : user ? (
-              <button
-                type="button"
-                onClick={() => signOutAccount()}
-                className="min-h-[38px] bg-white px-4 py-1.5 text-xs font-semibold text-[#003087] whitespace-nowrap shrink-0 transition-colors hover:bg-[#EFF6FF]"
-              >
-                Switch Account
               </button>
             ) : (
               <button
@@ -349,7 +207,7 @@ function PayFlowShell() {
               </button>
             )}
 
-            {user && emailVerified && (
+            {wallet && (
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen((v) => !v)}
@@ -362,7 +220,7 @@ function PayFlowShell() {
           </div>
         </div>
 
-        {user && emailVerified && mobileMenuOpen && (
+        {wallet && mobileMenuOpen && (
           <nav
             aria-label="Mobile navigation"
             className="border-t border-white/15 bg-[#00256B] px-6 py-3 md:hidden"
@@ -386,25 +244,19 @@ function PayFlowShell() {
       </header>
 
       {/* Signed-In Account Utility Strip */}
-      {user && emailVerified && (
+      {wallet && (
         <div className="border-b border-[#E2E8F0] bg-white">
           <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-4 px-6 py-2.5 text-xs text-[#475569]">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-[#0F172A]">
-                {wallet?.displayName || user.displayName || 'Account Holder'}
-              </span>
+              <span className="font-semibold text-[#0F172A]">{wallet.displayName}</span>
               <span aria-hidden="true">·</span>
-              <span>{user.email}</span>
-              {wallet?.handle && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="font-mono text-[#003087]">{wallet.handle}</span>
-                </>
-              )}
+              <span>{wallet.email}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono text-[#003087]">{wallet.handle}</span>
             </div>
             <button
               type="button"
-              onClick={() => signOutAccount()}
+              onClick={handleSignOut}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-[#475569] hover:text-[#DC2626]"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
@@ -414,59 +266,7 @@ function PayFlowShell() {
         </div>
       )}
 
-      {!authReady ? (
-        <main className="mx-auto max-w-[1200px] px-6 py-16">
-          <div className="h-48 animate-pulse border border-[#E2E8F0] bg-white p-8" />
-        </main>
-      ) : user && !emailVerified ? (
-        /* Email Verification Gate */
-        <main className="mx-auto max-w-lg px-6 py-16">
-          <div className="border border-[#E2E8F0] bg-white p-8">
-            <div className="flex h-11 w-11 items-center justify-center border border-[#E2E8F0] bg-[#EFF6FF] text-[#003087]">
-              <MailCheck className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <h1 className="mt-4 font-display text-2xl font-bold text-[#0F172A]">
-              Verify your email address
-            </h1>
-            <p className="mt-2 text-sm leading-relaxed text-[#475569]">
-              We sent a verification link to <strong className="text-[#0F172A]">{user.email}</strong>. Click the link in your inbox, then select below to unlock your PayFlow wallet.
-            </p>
-
-            {verifyMessage && (
-              <p role="status" className="mt-4 border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-xs text-[#0F172A]">
-                {verifyMessage}
-              </p>
-            )}
-
-            <div className="mt-6 space-y-3">
-              <button
-                type="button"
-                disabled={checkingVerify}
-                onClick={handleRefreshVerification}
-                className="min-h-[44px] w-full bg-[#003087] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0070BA] disabled:opacity-60"
-              >
-                {checkingVerify ? 'Checking Status...' : "I've Verified My Email"}
-              </button>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={handleResendVerification}
-                  className="min-h-[40px] border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-semibold text-[#0F172A] hover:border-[#003087]"
-                >
-                  Resend Email
-                </button>
-                <button
-                  type="button"
-                  onClick={() => signOutAccount()}
-                  className="min-h-[40px] border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-semibold text-[#475569] hover:text-[#DC2626]"
-                >
-                  Sign Out
-                </button>
-              </div>
-            </div>
-          </div>
-        </main>
-      ) : !user ? (
+      {!wallet ? (
         /* Unauthenticated Welcome & Sign-Up / Sign-In Split */
         <main>
           <section id="personal" className="border-b border-[#E2E8F0] bg-white">
@@ -480,7 +280,7 @@ function PayFlowShell() {
                     Send, request, and manage money in one place
                   </h1>
                   <p className="mt-4 max-w-xl text-base leading-relaxed text-[#475569]">
-                    Sign up in seconds to claim your PayFlow @handle, link debit or credit cards and checking accounts, and transfer funds live between members.
+                    Sign up in seconds with your Gmail, Googlemail, or any email to claim your PayFlow @handle, link credit or debit cards and checking accounts, and transfer funds live between members.
                   </p>
                 </div>
 
@@ -527,6 +327,7 @@ function PayFlowShell() {
                 <AuthPanel
                   mode={authMode}
                   onModeChange={setAuthMode}
+                  onAuthenticated={applyWorkspace}
                   externalError={authError}
                   onClearExternalError={() => setAuthError(null)}
                 />
@@ -542,7 +343,7 @@ function PayFlowShell() {
                   Send & Receive Live
                 </h2>
                 <p className="mt-2 text-sm leading-relaxed text-[#475569]">
-                  Send funds directly to any PayFlow member by email or @handle and accept incoming transfers into your balance in real time.
+                  Send funds directly to any PayFlow member by email, @handle, or payment link and accept incoming transfers into your balance in real time.
                 </p>
               </div>
               <div id="protection" className="border border-[#E2E8F0] bg-white p-7">
@@ -551,7 +352,7 @@ function PayFlowShell() {
                   Tokenized Real Cards
                 </h2>
                 <p className="mt-2 text-sm leading-relaxed text-[#475569]">
-                  Link Visa, Mastercard, American Express, and Discover cards with Luhn checksum validation and 9-digit ABA bank routing verification.
+                  Link Visa, Mastercard, American Express, and Discover credit or debit cards with Luhn checksum validation and 9-digit ABA bank routing verification.
                 </p>
               </div>
               <div id="wallet-features" className="border border-[#E2E8F0] bg-white p-7">
@@ -568,193 +369,139 @@ function PayFlowShell() {
         </main>
       ) : (
         <main className="mx-auto max-w-[1200px] px-6 py-8 lg:py-10">
-          {loadingWorkspace && !wallet ? (
-            <div className="space-y-4">
-              <div className="h-44 animate-pulse border border-[#E2E8F0] bg-white p-6" />
-              <div className="h-64 animate-pulse border border-[#E2E8F0] bg-white p-6" />
-            </div>
-          ) : wallet ? (
-            <>
-              {activeTab === 'summary' && (
-                <SummaryView
-                  wallet={wallet}
-                  paymentMethods={paymentMethods}
-                  transactions={transactions}
-                  requests={requests}
-                  incomingTransfers={incomingTransfers}
-                  onNavigate={(t) => navigateTab(t)}
-                  onQuickSend={handleQuickSend}
-                  onSelectMode={(m) => setSendMode(m)}
-                  onSettleRequest={(req, action) =>
-                    settleMoneyRequest({
-                      uid: user.uid,
-                      request: req,
-                      action,
-                      currentBalanceCents: wallet.balanceCents,
-                    })
-                  }
-                  onClaimTransfer={(tr) => claimIncomingTransfer(user.uid, tr)}
-                />
-              )}
+          {activeTab === 'summary' && (
+            <SummaryView
+              wallet={wallet}
+              paymentMethods={paymentMethods}
+              transactions={transactions}
+              requests={requests}
+              incomingTransfers={incomingTransfers}
+              onNavigate={(t) => navigateTab(t)}
+              onQuickSend={handleQuickSend}
+              onSelectMode={(m) => setSendMode(m)}
+              onSettleRequest={async (req, action) => {
+                const snap = await settleMoneyRequest({
+                  requestId: req.id,
+                  action,
+                });
+                applyWorkspace(snap);
+              }}
+              onClaimTransfer={async (tr) => {
+                const snap = await claimIncomingTransfer(tr.id);
+                applyWorkspace(snap);
+              }}
+            />
+          )}
 
-              {activeTab === 'send' && (
-                <SendRequestView
-                  wallet={wallet}
-                  paymentMethods={paymentMethods}
-                  incomingTransfers={incomingTransfers}
-                  mode={sendMode}
-                  onModeChange={setSendMode}
-                  prefilledContact={prefilledContact}
-                  prefilledPayLink={prefilledPayLink}
-                  onClearPrefill={() => {
-                    setPrefilledContact(null);
-                    setPrefilledPayLink(null);
-                  }}
-                  onLookupRecipient={lookupRecipient}
-                  onSendMoney={(params) =>
-                    sendMoney({
-                      uid: user.uid,
-                      senderName: wallet.displayName,
-                      senderHandle: wallet.handle,
-                      currentBalanceCents: wallet.balanceCents,
-                      ...params,
-                    })
-                  }
-                  onRequestMoney={(params) =>
-                    createMoneyRequest({
-                      uid: user.uid,
-                      senderName: wallet.displayName,
-                      senderHandle: wallet.handle,
-                      ...params,
-                    })
-                  }
-                  onClaimTransfer={(tr) => claimIncomingTransfer(user.uid, tr)}
-                  onDeclineTransfer={declineIncomingTransfer}
-                  onGoToWallet={() => navigateTab('wallet')}
-                />
-              )}
+          {activeTab === 'send' && (
+            <SendRequestView
+              wallet={wallet}
+              paymentMethods={paymentMethods}
+              incomingTransfers={incomingTransfers}
+              mode={sendMode}
+              onModeChange={setSendMode}
+              prefilledContact={prefilledContact}
+              prefilledPayLink={prefilledPayLink}
+              onClearPrefill={() => {
+                setPrefilledContact(null);
+                setPrefilledPayLink(null);
+              }}
+              onLookupRecipient={lookupRecipient}
+              onSendMoney={async (params) => {
+                const snap = await sendMoney(params);
+                applyWorkspace(snap);
+                return { txId: snap.txId, deliveredToMember: snap.deliveredToMember };
+              }}
+              onRequestMoney={async (params) => {
+                const snap = await createMoneyRequest(params);
+                applyWorkspace(snap);
+                return { reqId: snap.reqId, sentToMember: snap.sentToMember };
+              }}
+              onClaimTransfer={async (tr) => {
+                const snap = await claimIncomingTransfer(tr.id);
+                applyWorkspace(snap);
+              }}
+              onDeclineTransfer={async (transferId) => {
+                const snap = await declineIncomingTransfer(transferId);
+                applyWorkspace(snap);
+              }}
+              onGoToWallet={() => navigateTab('wallet')}
+            />
+          )}
 
-              {activeTab === 'wallet' && (
-                <WalletView
-                  wallet={wallet}
-                  paymentMethods={paymentMethods}
-                  onTransferBalance={(params) =>
-                    transferBalance({
-                      uid: user.uid,
-                      currentBalanceCents: wallet.balanceCents,
-                      ...params,
-                    })
-                  }
-                  onAddMethod={(params: {
-                    kind: PaymentMethodKind;
-                    brand: string;
-                    institution: string;
-                    cardholderName: string;
-                    last4: string;
-                    expiry: string;
-                    billingZip: string;
-                    isPrimary: boolean;
-                  }) =>
-                    addPaymentMethod({
-                      uid: user.uid,
-                      existingMethodIds: paymentMethods.map((m) => m.id),
-                      ...params,
-                    })
-                  }
-                  onSetPrimary={(methodId) =>
-                    setPrimaryPaymentMethod(
-                      user.uid,
-                      methodId,
-                      paymentMethods.map((m) => m.id)
-                    )
-                  }
-                  onDeleteMethod={(methodId) => removePaymentMethod(user.uid, methodId)}
-                  onChangeCurrency={(currency: CurrencyCode) =>
-                    updateCurrencyPreference(user.uid, currency)
-                  }
-                />
-              )}
+          {activeTab === 'wallet' && (
+            <WalletView
+              wallet={wallet}
+              paymentMethods={paymentMethods}
+              onTransferBalance={async (params) => {
+                const snap = await transferBalance(params);
+                applyWorkspace(snap);
+              }}
+              onAddMethod={async (params: {
+                kind: PaymentMethodKind;
+                brand: string;
+                institution: string;
+                cardholderName: string;
+                last4: string;
+                expiry: string;
+                billingZip: string;
+                isPrimary: boolean;
+              }) => {
+                const snap = await addPaymentMethod(params);
+                applyWorkspace(snap);
+              }}
+              onSetPrimary={async (methodId) => {
+                const snap = await setPrimaryPaymentMethod(methodId);
+                applyWorkspace(snap);
+              }}
+              onDeleteMethod={async (methodId) => {
+                const snap = await removePaymentMethod(methodId);
+                applyWorkspace(snap);
+              }}
+              onChangeCurrency={async (currency: CurrencyCode) => {
+                const snap = await updateCurrencyPreference(currency);
+                applyWorkspace(snap);
+              }}
+            />
+          )}
 
-              {activeTab === 'activity' && (
-                <ActivityView transactions={transactions} currency={wallet.currency} />
-              )}
+          {activeTab === 'activity' && (
+            <ActivityView transactions={transactions} currency={wallet.currency} />
+          )}
 
-              {activeTab === 'requests' && (
-                <RequestsView
-                  requests={requests}
-                  incomingPeerRequests={incomingPeerRequests}
-                  paymentMethods={paymentMethods}
-                  balanceCents={wallet.balanceCents}
-                  currency={wallet.currency}
-                  onSettleRequest={(req, action, funding) =>
-                    settleMoneyRequest({
-                      uid: user.uid,
-                      request: req,
-                      action,
-                      currentBalanceCents: wallet.balanceCents,
-                      payFromBalance: funding?.payFromBalance ?? true,
-                      fundingSource: funding?.fundingSource ?? 'PayFlow Balance',
-                    })
-                  }
-                  onPayPeerRequest={(peerReq, funding) =>
-                    payIncomingPeerRequest({
-                      uid: user.uid,
-                      payerName: wallet.displayName,
-                      payerHandle: wallet.handle,
-                      peerRequest: peerReq,
-                      currentBalanceCents: wallet.balanceCents,
-                      payFromBalance: funding?.payFromBalance ?? true,
-                      fundingSource: funding?.fundingSource ?? 'PayFlow Balance',
-                    })
-                  }
-                  onDeclinePeerRequest={declineIncomingTransfer}
-                  onCreateNew={() => {
-                    setSendMode('request');
-                    navigateTab('send');
-                  }}
-                />
-              )}
-            </>
-          ) : (
-            <div className="mx-auto max-w-lg border border-[#E2E8F0] bg-white p-8">
-              <h1 className="font-display text-xl font-bold text-[#0F172A]">
-                Could not load your wallet
-              </h1>
-              <p className="mt-2 text-sm text-[#475569]">
-                {authError
-                  ? formatActionError(authError, 'We could not finish setting up your PayFlow account yet.')
-                  : 'We could not finish setting up your PayFlow account yet.'}
-              </p>
-              <div className="mt-5 flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (!auth.currentUser) return;
-                    setAuthError(null);
-                    setLoadingWorkspace(true);
-                    try {
-                      await ensureWalletInitialized(auth.currentUser);
-                    } catch (err) {
-                      setAuthError(
-                        err instanceof Error ? err.message : 'Unable to initialize wallet.'
-                      );
-                    } finally {
-                      setLoadingWorkspace(false);
-                    }
-                  }}
-                  className="min-h-[40px] bg-[#003087] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0070BA]"
-                >
-                  Retry Wallet Setup
-                </button>
-                <button
-                  type="button"
-                  onClick={() => signOutAccount()}
-                  className="min-h-[40px] border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-semibold text-[#475569] hover:text-[#DC2626]"
-                >
-                  Sign Out
-                </button>
-              </div>
-            </div>
+          {activeTab === 'requests' && (
+            <RequestsView
+              requests={requests}
+              incomingPeerRequests={incomingPeerRequests}
+              paymentMethods={paymentMethods}
+              balanceCents={wallet.balanceCents}
+              currency={wallet.currency}
+              onSettleRequest={async (req, action, funding) => {
+                const snap = await settleMoneyRequest({
+                  requestId: req.id,
+                  action,
+                  payFromBalance: funding?.payFromBalance ?? true,
+                  fundingSource: funding?.fundingSource ?? 'PayFlow Balance',
+                });
+                applyWorkspace(snap);
+              }}
+              onPayPeerRequest={async (peerReq, funding) => {
+                const snap = await payIncomingPeerRequest({
+                  peerRequestId: peerReq.id,
+                  payFromBalance: funding?.payFromBalance ?? true,
+                  fundingSource: funding?.fundingSource ?? 'PayFlow Balance',
+                });
+                applyWorkspace(snap);
+              }}
+              onDeclinePeerRequest={async (transferId) => {
+                const snap = await declineIncomingTransfer(transferId);
+                applyWorkspace(snap);
+              }}
+              onCreateNew={() => {
+                setSendMode('request');
+                navigateTab('send');
+              }}
+            />
           )}
         </main>
       )}

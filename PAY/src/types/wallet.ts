@@ -1,5 +1,3 @@
-import { Timestamp } from 'firebase/firestore';
-
 export type CurrencyCode = 'USD' | 'EUR' | 'GBP';
 
 export interface UserWallet {
@@ -9,8 +7,8 @@ export interface UserWallet {
   handle: string;
   balanceCents: number;
   currency: CurrencyCode;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string | number;
+  updatedAt?: string | number;
 }
 
 export type PaymentMethodKind = 'bank' | 'debit' | 'credit';
@@ -26,8 +24,8 @@ export interface PaymentMethod {
   expiry: string;
   billingZip: string;
   isPrimary: boolean;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string | number;
+  updatedAt?: string | number;
 }
 
 export type TransactionDirection = 'sent' | 'received' | 'deposit' | 'withdrawal';
@@ -50,8 +48,8 @@ export interface TransactionRecord {
   feeCents: number;
   note: string;
   fundingSource: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string | number;
+  updatedAt?: string | number;
 }
 
 export interface MoneyRequestRecord {
@@ -63,8 +61,8 @@ export interface MoneyRequestRecord {
   amountCents: number;
   note: string;
   status: 'open' | 'paid' | 'declined' | 'cancelled';
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string | number;
+  updatedAt?: string | number;
 }
 
 export interface PeerTransferRecord {
@@ -81,15 +79,15 @@ export interface PeerTransferRecord {
   feeCents: number;
   note: string;
   status: 'unclaimed' | 'claimed' | 'declined' | 'cancelled';
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: string | number;
+  updatedAt?: string | number;
 }
 
 export interface PublicHandleRecord {
   uid: string;
   displayName: string;
   handle: string;
-  updatedAt?: Timestamp;
+  updatedAt?: string | number;
 }
 
 export interface QuickContact {
@@ -146,10 +144,12 @@ export function parseDollarsToCents(input: string): number {
   return Math.round(value * 100);
 }
 
-export function formatTimestamp(ts?: Timestamp): string {
+export function formatTimestamp(ts?: string | number): string {
   if (!ts) return 'Just now';
   try {
-    return ts.toDate().toLocaleDateString('en-US', {
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return 'Recent';
+    return d.toLocaleDateString('en-US', {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
