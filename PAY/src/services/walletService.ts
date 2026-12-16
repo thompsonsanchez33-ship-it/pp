@@ -96,11 +96,22 @@ export async function ensureWalletInitialized(user: User): Promise<void> {
   const displayName = (pendingPrefs.displayName || user.displayName || 'Account Holder').slice(0, 100);
   const email = (user.email || 'user@example.com').slice(0, 160);
   const rawHandle = (pendingPrefs.handle || '').trim().replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
-  const handle = rawHandle ? `@${rawHandle.slice(0, 24)}` : deriveHandle(user);
+  let handle = rawHandle ? `@${rawHandle.slice(0, 24)}` : deriveHandle(user);
   const currency: CurrencyCode =
     pendingPrefs.currency === 'EUR' || pendingPrefs.currency === 'GBP'
       ? pendingPrefs.currency
       : 'USD';
+
+  // Ensure handle does not collide with an existing member's handle
+  try {
+    const handleSnap = await getDoc(doc(db, 'publicHandles', normalizeHandleLookupKey(handle)));
+    if (handleSnap.exists() && handleSnap.data()?.uid !== user.uid) {
+      const suffix = user.uid.replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(0, 4) || '01';
+      handle = `@${handle.replace(/^@/, '').slice(0, 20)}${suffix}`;
+    }
+  } catch {
+    // Proceed cleanly; publicHandles sync will also handle collisions non-fatally
+  }
 
   const batch = writeBatch(db);
 
@@ -112,22 +123,6 @@ export async function ensureWalletInitialized(user: User): Promise<void> {
     balanceCents: 250000, // $2,500.00 starter balance
     currency,
     createdAt: now,
-    updatedAt: now,
-  });
-
-  // Public directory exact-lookup entries (no PII exposed)
-  if (user.email) {
-    batch.set(doc(db, 'publicHandles', normalizeEmailLookupKey(user.email)), {
-      uid: user.uid,
-      displayName,
-      handle,
-      updatedAt: now,
-    });
-  }
-  batch.set(doc(db, 'publicHandles', normalizeHandleLookupKey(handle)), {
-    uid: user.uid,
-    displayName,
-    handle,
     updatedAt: now,
   });
 
@@ -234,6 +229,8 @@ export async function ensureWalletInitialized(user: User): Promise<void> {
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, userPath);
   }
+
+  await syncPublicHandles(user, displayName, handle);
 }
 
 async function syncPublicHandles(
@@ -241,8 +238,16 @@ async function syncPublicHandles(
   displayName: string,
   handle: string
 ): Promise<void> {
+  const emailLower = user.email?.trim().toLowerCase() || '';
+  const aliasEmail = emailLower.endsWith('@googlemail.com')
+    ? emailLower.replace(/@googlemail\.com$/, '@gmail.com')
+    : emailLower.endsWith('@gmail.com')
+      ? emailLower.replace(/@gmail\.com$/, '@googlemail.com')
+      : '';
+
   const keys = [
-    ...(user.email ? [normalizeEmailLookupKey(user.email)] : []),
+    ...(emailLower ? [normalizeEmailLookupKey(emailLower)] : []),
+    ...(aliasEmail ? [normalizeEmailLookupKey(aliasEmail)] : []),
     normalizeHandleLookupKey(handle),
   ];
 

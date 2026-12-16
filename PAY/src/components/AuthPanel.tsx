@@ -12,15 +12,22 @@ interface AuthPanelProps {
   mode: 'signup' | 'signin';
   onModeChange: (mode: 'signup' | 'signin') => void;
   externalError?: string | null;
+  onClearExternalError?: () => void;
 }
 
 function formatAuthError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes('auth/operation-not-allowed')) {
-    return 'Email/Password authentication is not enabled in Firebase Console yet. Enable it under Authentication -> Sign-in method, or use Continue with Google below.';
+    return 'Email/Password authentication is not enabled in Firebase Console yet. Enable it under Authentication -> Sign-in method, or use Continue with Google / Gmail below.';
   }
   if (raw.includes('auth/popup-blocked')) {
     return 'Your browser blocked the Google sign-in popup. Allow pop-ups for this site (or open the app in a full browser tab), or sign up/sign in with Email & Password above.';
+  }
+  if (raw.includes('auth/cancelled-popup-request')) {
+    return 'Google sign-in popup was already open or superseded. Please try clicking again.';
+  }
+  if (raw.includes('auth/account-exists-with-different-credential')) {
+    return 'An account with this email already exists using another sign-in method. Sign in with Email & Password or Google.';
   }
   if (raw.includes('auth/unauthorized-domain')) {
     return 'This hostname is not authorized in Firebase yet. Add it under Firebase Console -> Authentication -> Settings -> Authorized domains.';
@@ -46,7 +53,12 @@ function formatAuthError(err: unknown): string {
   return raw;
 }
 
-export const AuthPanel: React.FC<AuthPanelProps> = ({ mode, onModeChange, externalError }) => {
+export const AuthPanel: React.FC<AuthPanelProps> = ({
+  mode,
+  onModeChange,
+  externalError,
+  onClearExternalError,
+}) => {
   const [fullName, setFullName] = useState('');
   const [handle, setHandle] = useState('');
   const [currency, setCurrency] = useState<CurrencyCode>('USD');
@@ -77,6 +89,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({ mode, onModeChange, extern
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
+    onClearExternalError?.();
 
     if (mode === 'signup') {
       if (!fullName.trim()) {
@@ -116,6 +129,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({ mode, onModeChange, extern
   const handleGoogleAuth = async () => {
     setErrorMsg(null);
     setInfoMsg(null);
+    onClearExternalError?.();
     setBusy(true);
     try {
       if (mode === 'signup' && (fullName.trim() || handle.trim() || currency !== 'USD')) {
@@ -163,6 +177,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({ mode, onModeChange, extern
             onModeChange('signup');
             setErrorMsg(null);
             setInfoMsg(null);
+            onClearExternalError?.();
           }}
           className={`min-h-[40px] text-xs font-semibold transition-colors ${
             mode === 'signup'
@@ -180,6 +195,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({ mode, onModeChange, extern
             onModeChange('signin');
             setErrorMsg(null);
             setInfoMsg(null);
+            onClearExternalError?.();
           }}
           className={`min-h-[40px] text-xs font-semibold transition-colors ${
             mode === 'signin'
@@ -371,12 +387,12 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({ mode, onModeChange, extern
             d="M12 4.75c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.21 0 3.04 2.85 1.03 6.84l4 3.14C6.01 6.94 8.76 4.75 12 4.75Z"
           />
         </svg>
-        {mode === 'signup' ? 'Sign Up with Google' : 'Continue with Google'}
+        {mode === 'signup' ? 'Sign Up with Google / Gmail' : 'Continue with Google / Gmail'}
       </button>
 
       <p className="mt-4 flex items-center gap-1.5 text-[11px] text-[#64748B]">
         <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#16A34A]" aria-hidden="true" />
-        Google Sign-Up verifies your email instantly; email sign-ups send a verification link.
+        Google / Gmail Sign-Up verifies your account instantly; email sign-ups send a verification link.
       </p>
     </div>
   );

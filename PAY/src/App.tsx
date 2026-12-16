@@ -53,6 +53,7 @@ import { SendRequestView } from './components/SendRequestView';
 import { WalletView } from './components/WalletView';
 import { ActivityView } from './components/ActivityView';
 import { RequestsView } from './components/RequestsView';
+import { formatActionError } from './utils/paymentValidation';
 
 type AppTab = 'summary' | 'send' | 'wallet' | 'activity' | 'requests';
 
@@ -106,6 +107,7 @@ function PayFlowShell() {
     });
 
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
+      setAuthError(null);
       setUser(nextUser);
       setEmailVerified(Boolean(nextUser?.emailVerified));
       setAuthReady(true);
@@ -522,7 +524,12 @@ function PayFlowShell() {
               </div>
 
               <div className="lg:col-span-6">
-                <AuthPanel mode={authMode} onModeChange={setAuthMode} externalError={authError} />
+                <AuthPanel
+                  mode={authMode}
+                  onModeChange={setAuthMode}
+                  externalError={authError}
+                  onClearExternalError={() => setAuthError(null)}
+                />
               </div>
             </div>
           </section>
@@ -708,7 +715,47 @@ function PayFlowShell() {
                 />
               )}
             </>
-          ) : null}
+          ) : (
+            <div className="mx-auto max-w-lg border border-[#E2E8F0] bg-white p-8">
+              <h1 className="font-display text-xl font-bold text-[#0F172A]">
+                Could not load your wallet
+              </h1>
+              <p className="mt-2 text-sm text-[#475569]">
+                {authError
+                  ? formatActionError(authError, 'We could not finish setting up your PayFlow account yet.')
+                  : 'We could not finish setting up your PayFlow account yet.'}
+              </p>
+              <div className="mt-5 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (!auth.currentUser) return;
+                    setAuthError(null);
+                    setLoadingWorkspace(true);
+                    try {
+                      await ensureWalletInitialized(auth.currentUser);
+                    } catch (err) {
+                      setAuthError(
+                        err instanceof Error ? err.message : 'Unable to initialize wallet.'
+                      );
+                    } finally {
+                      setLoadingWorkspace(false);
+                    }
+                  }}
+                  className="min-h-[40px] bg-[#003087] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0070BA]"
+                >
+                  Retry Wallet Setup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => signOutAccount()}
+                  className="min-h-[40px] border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-semibold text-[#475569] hover:text-[#DC2626]"
+                >
+                  Sign Out
+                </button>
+              </div>
+            </div>
+          )}
         </main>
       )}
 
